@@ -81,7 +81,7 @@ A normal run is three to four model calls (triage, plan, draft, review) and take
 
 ```bash
 npm install
-npm test                       # 17 unit tests, no network
+npm test                       # 19 unit tests, no network
 npx wrangler deploy            # needs a Cloudflare account with Workers AI
 node scripts/smoke.mjs <url>   # 21 live end-to-end checks against a deployment
 ```

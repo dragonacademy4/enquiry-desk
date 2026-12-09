@@ -1,10 +1,13 @@
+import * as Sentry from "@sentry/cloudflare";
 import { Desk } from "./desk.js";
+import { setTracer } from "./trace.js";
 import { runPipeline } from "./pipeline.js";
 import { cleanInput } from "./guard.js";
 import { PAGE } from "./page.js";
 import { MODEL_MAIN } from "./llm.js";
 import { SAMPLES } from "./samples.js";
 export { Desk };
+setTracer(Sentry);
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 const deskOf = (env, id) => env.DESK.get(env.DESK.idFromName(id));
@@ -15,7 +18,7 @@ async function ipKey(req) {
   return "ip:" + [...new Uint8Array(d)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export default {
+const handler = {
   async fetch(req, env) {
     const url = new URL(req.url);
     const path = url.pathname;
@@ -39,7 +42,12 @@ export default {
         const text = cleanInput(body?.text);
         if (text.length < 10) return json({ error: "enquiry text must be at least 10 characters" }, 400);
         const t0 = Date.now();
-        const out = await runPipeline(env, text, { historyFn: (email) => desk.history(email) });
+        // One parent span per enquiry, tagged with the desk id so Sentry groups a visitor's runs as one conversation.
+        Sentry.setConversationId?.(deskId);
+        const out = await Sentry.startSpan(
+          { op: "gen_ai.invoke_agent", name: "invoke_agent enquiry_desk", attributes: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "enquiry_desk", "gen_ai.conversation.id": deskId } },
+          () => runPipeline(env, text, { historyFn: (email) => desk.history(email) }),
+        );
         const rec = { id: crypto.randomUUID().slice(0, 8), created: Date.now(), email: out.triage.customer_email, input: text, ...out, total_ms: Date.now() - t0 };
         await desk.save(rec);
         return json(rec, 201);
@@ -64,3 +72,6 @@ export default {
     }
   },
 };
+
+// Traces go to Sentry only when SENTRY_DSN is set. The demo handles fictional sample text.
+export default Sentry.withSentry((env) => ({ dsn: env.SENTRY_DSN, tracesSampleRate: 1.0, sendDefaultPii: false }), handler);

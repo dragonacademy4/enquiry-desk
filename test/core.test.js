@@ -143,3 +143,16 @@ test("a greeting or punctuation is not used as the subject", async () => {
   assert.match(cleanSubject(" , "), /^Your enquiry to /);
   assert.equal(cleanSubject("Your hedge quote"), "Your hedge quote");
 });
+
+test("a good body inside JSON cut off at the token limit is kept", async () => {
+  const { parseReply } = await import("../src/llm.js");
+  assert.equal(parseReply('{"body": "Hi Karen, sorry.", "~~": "~~~~', ["body"]).body, "Hi Karen, sorry.");
+  assert.throws(() => parseReply('{"subject": "x", "body": "cut off', ["body"]));
+  assert.throws(() => parseReply('{"intent": "quote", "x', []));
+});
+
+test("a greeting is added only when the draft has none", async () => {
+  const { withGreeting } = await import("../src/agents.js");
+  assert.match(withGreeting("Sorry, we do not cover that postcode.", "Dan Morgan"), /^Hi Dan,/);
+  assert.equal(withGreeting("Hello Gwen, thanks.", "Gwen"), "Hello Gwen, thanks.");
+});

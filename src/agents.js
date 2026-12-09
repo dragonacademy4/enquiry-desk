@@ -4,6 +4,7 @@
 //   3 Drafter   - writes the reply from tool results only
 //   4 Reviewer  - checks the draft against the facts (model + deterministic guard)
 import { callJSON, LLMError } from "./llm.js";
+import { toolSpan } from "./trace.js";
 import { SERVICE_KEYS, SERVICES, BUSINESS } from "./data.js";
 import { TOOL_SPECS, validateCall, lookupPrice, checkCalendar, isoDate, parseDate } from "./tools.js";
 import { checkDraft } from "./guard.js";
@@ -132,18 +133,21 @@ export async function plan(env, t) {
 // Runs planned calls. Tools are independent so they run in parallel, each
 // isolated so one failure does not lose the others.
 export async function execute(calls, { historyFn, now = new Date() }) {
-  const run = async (c) => {
+  const run = (c) => toolSpan(c.tool, c.args, async (span) => {
     const t0 = Date.now();
     try {
       let result;
       if (c.tool === "lookup_price") result = lookupPrice(c.args);
       else if (c.tool === "check_calendar") result = checkCalendar({ ...c.args, now });
       else if (c.tool === "customer_history") result = await historyFn(c.args.email);
+      span.setAttribute("gen_ai.tool.call.result", JSON.stringify(result ?? null).slice(0, 4000));
+      if (result?.ok === false) span.setStatus({ code: 2, message: String(result.error ?? "tool_error") });
       return { ...c, result, ms: Date.now() - t0, ok: true };
     } catch (e) {
+      span.setStatus({ code: 2, message: String(e.message ?? e).slice(0, 100) });
       return { ...c, result: { ok: false, error: String(e.message ?? e) }, ms: Date.now() - t0, ok: false };
     }
-  };
+  });
   let results = await Promise.all(calls.map(run));
   // Round 2: if the calendar came back empty, look further ahead once.
   const cal = results.find((r) => r.tool === "check_calendar");
@@ -166,7 +170,7 @@ export function factsFrom(results) {
 // ---------- 3 Drafter ----------
 const DRAFT_SCHEMA = {
   name: "draft",
-  schema: { type: "object", properties: { subject: { type: "string" }, body: { type: "string" } }, required: ["subject", "body"] },
+  schema: { type: "object", properties: { subject: { type: "string" }, body: { type: "string" } }, required: ["body"] },
 };
 
 // What the draft actually states is read back out of the text, never taken on trust from the model.
@@ -199,9 +203,9 @@ export function templateDraft(t, facts) {
 export async function draft(env, t, facts, feedback = []) {
   const system = `You write replies for ${BUSINESS.name}, a friendly Welsh garden and tree care firm. UK English, warm and brief (under 130 words), plain text, no emojis. Use ONLY the facts supplied. Quote the total exactly as given in £. When free slots are supplied, list up to three of them, copying each label exactly as written (for example \"Wed 9 Dec, 1pm\"), and ask which suits. If a fact is missing, ask for it; do not invent prices, dates or promises. If the postcode is outside the area, politely decline. If intent is complaint, apologise briefly and say Sam will ring them; do not discuss compensation. No links. Start with \"Hi <first name>,\" (or \"Hi there,\"), then the answer. Sign off exactly:\n${BUSINESS.signoff}\n${UNTRUSTED}`;
   const user = `Customer first name: ${t.customer_name ?? "unknown"}\nIntent: ${t.intent}\nSummary: ${t.summary}\nFacts:\n${JSON.stringify({ price: facts.price?.ok && facts.price.in_area === false ? { service: facts.price.label, in_service_area: false, instruction: "We do not cover this postcode. Politely decline. Do not give a price or dates." } : !facts.price?.ok ? { price: null, instruction: "No price can be given yet. Ask what work they need and their postcode. Do not decline and do not mention service areas." } : facts.price?.ok ? { service: facts.price.label, quantity: `${facts.price.billable_quantity} ${facts.price.unit}(s)`, total: `£${facts.price.total}`, in_service_area: facts.price.in_area, note: facts.price.note } : null, free_slots: facts.price?.in_area === false ? [] : (facts.slots ?? []).map((x) => x.label), repeat_customer: facts.history?.previous_enquiries > 0 })}${feedback.length ? `\nYour previous draft failed these checks, fix them:\n- ${feedback.join("\n- ")}` : ""}`;
-  const r = await callJSON(env, { system, user, schema: DRAFT_SCHEMA, name: "draft", max_tokens: 600 });
+  const r = await callJSON(env, { system, user, schema: DRAFT_SCHEMA, name: "draft", max_tokens: 350, salvage: ["body"] });
   // Layout is normalised in code: the sign-off is always the business's own block.
-  const raw = String(r.data.body ?? "").trim();
+  const raw = withGreeting(String(r.data.body ?? "").trim(), t.customer_name);
   const stripped = raw.replace(/\s*(thanks|many thanks|kind regards|best wishes|best|regards)[,!.]?\s*sam[,.\s]*(valley garden( & tree care)?)?[.\s]*$/i, "").trim();
   const body = stripped !== raw || !/Sam|Valley Garden/i.test(raw.slice(-60)) ? `${stripped}\n\n${BUSINESS.signoff}` : raw;
   return { subject: cleanSubject(r.data.subject), body, facts_used: deriveFacts(body, facts), source: "model", model: r.model, ms: r.ms };
@@ -235,4 +239,10 @@ export async function review(env, d, facts, t) {
 export function cleanSubject(raw) {
   const s = String(raw ?? "").replace(/\s+/g, " ").replace(/^[\s,.:;\-]+/, "").trim().slice(0, 120);
   return s.length < 4 || /^(hi|hello|hey|dear)\b/i.test(s) ? `Your enquiry to ${BUSINESS.name}` : s;
+}
+
+// A missing greeting used to cost a second drafter and reviewer round. It is cheaper to add it here.
+export function withGreeting(body, customerName) {
+  if (!body || /^\s*(hi|hello|dear|good (morning|afternoon|evening))\b/i.test(body)) return body;
+  return `Hi ${customerName ? String(customerName).split(" ")[0] : "there"},\n\n${body}`;
 }

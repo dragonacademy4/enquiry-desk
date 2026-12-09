@@ -8,6 +8,8 @@ Built in December 2026. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, t
 
 **What it does.** Paste an enquiry. Four agents work through it: triage (what do they want?), planner (which tools?), drafter (reply from facts only) and reviewer (is every price and date in the reply real?). The result is a draft, a risk rating and a full trace. You approve, edit or reject. Nothing is sent without that click.
 
+**Tracing.** Set the `SENTRY_DSN` secret and every run is traced in Sentry: one span per agent and per tool call, with model calls and token usage picked up by `@sentry/cloudflare`.
+
 **Run it.**
 ```bash
 npm install && npm test

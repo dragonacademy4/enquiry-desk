@@ -2,6 +2,7 @@
 import { triage, plan, execute, factsFrom, draft, review, templateDraft } from "./agents.js";
 import { looksLikeInjection, assessRisk, checkDraft } from "./guard.js";
 import { LLMError } from "./llm.js";
+import { agentSpan } from "./trace.js";
 
 export async function runPipeline(env, text, { historyFn, now = new Date() }) {
   const trace = [];
@@ -9,11 +10,11 @@ export async function runPipeline(env, text, { historyFn, now = new Date() }) {
   const injection = looksLikeInjection(text);
   if (injection) step("guard.input", { note: "Injection-style text detected. Enquiry is still processed as data; flagged for the human." });
 
-  const tr = await triage(env, text);
+  const tr = await agentSpan("triage", () => triage(env, text));
   step("triage", { model: tr.model, ms: tr.ms, output: tr.triage, degraded: tr.degraded, error: tr.error, sanity_notes: tr.notes });
   let degraded = tr.degraded;
 
-  const pl = await plan(env, tr.triage);
+  const pl = await agentSpan("planner", () => plan(env, tr.triage));
   step("planner", { model: pl.model, ms: pl.ms, source: pl.source, calls: pl.calls });
   if (pl.source.startsWith("rules")) degraded = true;
 
@@ -27,13 +28,13 @@ export async function runPipeline(env, text, { historyFn, now = new Date() }) {
   while (attempts < 2 && !skipModelDraft) {
     attempts++;
     try {
-      d = await draft(env, tr.triage, facts, feedback);
+      d = await agentSpan("drafter", () => draft(env, tr.triage, facts, feedback));
     } catch (e) {
       if (!(e instanceof LLMError)) throw e;
       step("drafter", { attempt: attempts, error: e.message });
       degraded = true; d = null; break;
     }
-    const rv = await review(env, d, facts, tr.triage);
+    const rv = await agentSpan("reviewer", () => review(env, d, facts, tr.triage));
     guardIssues = rv.issues; modelIssues = rv.modelIssues;
     step("drafter", { attempt: attempts, model: d.model, ms: d.ms, source: d.source });
     step("reviewer", { attempt: attempts, model: rv.model, ms: rv.ms, guard_issues: guardIssues, model_issues: modelIssues, passed: !guardIssues.length && !modelIssues.length });
