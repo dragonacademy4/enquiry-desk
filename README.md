@@ -4,7 +4,7 @@ A multi-step AI agent that answers customer enquiries for a small business, with
 
 Live demo: https://zyrelyx-enquiry-desk.impactlayer.workers.dev (sample business, sample prices and calendar, no email is ever sent)
 
-Built for the Zyrelyx Global AI Hackathon. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, the diagram and how each failure is handled.
+Built in December 2026. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design, the diagram and how each failure is handled.
 
 **What it does.** Paste an enquiry. Four agents work through it: triage (what do they want?), planner (which tools?), drafter (reply from facts only) and reviewer (is every price and date in the reply real?). The result is a draft, a risk rating and a full trace. You approve, edit or reject. Nothing is sent without that click.
 
