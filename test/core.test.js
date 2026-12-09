@@ -136,3 +136,10 @@ test("sanity: a complaint the model called spam is a complaint, not a quote", as
   sanityCheck(t, "This is disgusting. Your team left branches on my drive and I want a refund.");
   assert.equal(t.intent, "complaint");
 });
+
+test("a greeting or punctuation is not used as the subject", async () => {
+  const { cleanSubject } = await import("../src/agents.js");
+  assert.match(cleanSubject(", Hi Karen, I'm sorry"), /^Your enquiry to /);
+  assert.match(cleanSubject(" , "), /^Your enquiry to /);
+  assert.equal(cleanSubject("Your hedge quote"), "Your hedge quote");
+});

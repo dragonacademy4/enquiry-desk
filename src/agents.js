@@ -204,7 +204,7 @@ export async function draft(env, t, facts, feedback = []) {
   const raw = String(r.data.body ?? "").trim();
   const stripped = raw.replace(/\s*(thanks|many thanks|kind regards|best wishes|best|regards)[,!.]?\s*sam[,.\s]*(valley garden( & tree care)?)?[.\s]*$/i, "").trim();
   const body = stripped !== raw || !/Sam|Valley Garden/i.test(raw.slice(-60)) ? `${stripped}\n\n${BUSINESS.signoff}` : raw;
-  return { subject: String(r.data.subject ?? "").trim().slice(0, 120) || `Your enquiry to ${BUSINESS.name}`, body, facts_used: deriveFacts(body, facts), source: "model", model: r.model, ms: r.ms };
+  return { subject: cleanSubject(r.data.subject), body, facts_used: deriveFacts(body, facts), source: "model", model: r.model, ms: r.ms };
 }
 
 // ---------- 4 Reviewer ----------
@@ -229,4 +229,10 @@ export async function review(env, d, facts, t) {
     modelIssues = []; model = "unavailable";
   }
   return { issues, modelIssues, model, ms };
+}
+
+// Models sometimes return the greeting or stray punctuation as the subject; keep it only if it reads like one.
+export function cleanSubject(raw) {
+  const s = String(raw ?? "").replace(/\s+/g, " ").replace(/^[\s,.:;\-]+/, "").trim().slice(0, 120);
+  return s.length < 4 || /^(hi|hello|hey|dear)\b/i.test(s) ? `Your enquiry to ${BUSINESS.name}` : s;
 }
