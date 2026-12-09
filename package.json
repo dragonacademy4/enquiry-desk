@@ -1,0 +1,15 @@
+{
+  "name": "zyrelyx-enquiry-desk",
+  "version": "1.0.0",
+  "description": "A multi-step AI enquiry desk agent for small businesses, with a human approval step. Cloudflare Worker + Durable Object + Workers AI.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "deploy": "wrangler deploy",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.0"
+  }
+}
